@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Matrice Comparative des Fascismes & Illibéralismes</title>
+    
+    <!-- Tailwind CSS pour le style -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome pour les icônes -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    
+    <!-- Babel pour compiler le JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        ::-webkit-scrollbar { height: 8px; width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect } = React;
+
+        // --- CONFIGURATION MOTEUR D'INFÉRENCE ---
+        // AVANT DE PUBLIER SUR INTERNET, REMPLACEZ LES GUILLEMETS VIDES PAR VOTRE CLE API GOOGLE CLOUD :
+        // const apiKey = "AIzaSyCYa_UuKw8_V3_2OXtRuE0e3U2zg9xdmmc";
+        const apiKey = ""; 
+        const MODEL_NAME = "gemini-2.5-flash-preview-09-2025";
+
+        const fetchWithRetry = async (url, options, maxRetries = 5) => {
+            let retries = 0;
+            while (retries < maxRetries) {
+                try {
+                    const response = await fetch(url, options);
+                    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+                    return await response.json();
+                } catch (error) {
+                    retries++;
+                    if (retries >= maxRetries) throw error;
+                    const delay = Math.pow(2, retries) * 1000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        };
+
+        // --- GESTION DU QUOTA LOCAL (20 requêtes / mois) ---
+        const MAX_QUOTA = 20;
+        const getLocalQuota = () => {
+            const now = new Date();
+            const monthKey = `${now.getFullYear()}-${now.getMonth()}`;
+            try {
+                const stored = JSON.parse(localStorage.getItem('gpe_inference_quota') || `{"count": 0, "month": ""}`);
+                if (stored.month !== monthKey) {
+                    return { count: 0, month: monthKey, max: MAX_QUOTA };
+                }
+                return { ...stored, max: MAX_QUOTA };
+            } catch (e) {
+                return { count: 0, month: monthKey, max: MAX_QUOTA };
+            }
+        };
+
+        const incrementQuota = () => {
+            const current = getLocalQuota();
+            current.count += 1;
+            localStorage.setItem('gpe_inference_quota', JSON.stringify(current));
+            return current;
+        };
+
+        // --- DONNÉES BRUTES INITIALES ---
+        const initialRawData = [
+            { id: 'fascisme_historique', acteur: 'Fascisme Historique (33-45)', type: 'Étalon', inst: 3.0, g1: 3, g2: 3, g3: 3, p1: 3, p2: 3, p3: 3, e1: 3, e2: 3, e3: 3, confiance: 'Absolue' },
+            { id: 'jihadisme', acteur: 'Jihadisme (ex: Daech)', type: 'Étalon', inst: 3.0, g1: 3, g2: 3, g3: 3, p1: 3, p2: 3, p3: 3, e1: 3, e2: 3, e3: 3, confiance: 'Absolue' },
+            { id: 'russie', acteur: 'Russie', type: 'État', inst: 2.226, g1: 2, g2: 3, g3: 3, p1: 2, p2: 2, p3: 3, e1: 2, e2: 3, e3: 3, confiance: 'Forte' },
+            { id: 'turkiye', acteur: 'Türkiye', type: 'État', inst: 1.853, g1: 0, g2: 0, g3: 0, p1: 0, p2: 2, p3: 2, e1: 1, e2: 0, e3: 2, confiance: 'Forte' },
+            { id: 'hongrie', acteur: 'Hongrie', type: 'État', inst: 1.042, g1: 0, g2: 0, g3: 0, p1: 0, p2: 0, p3: 2, e1: 2, e2: 2, e3: 0, confiance: 'Forte' },
+            { id: 'trumpisme', acteur: 'Trumpisme (Actif/ICE)', type: 'Mouvement', inst: null, g1: 2, g2: 3, g3: 3, p1: 2, p2: 2, p3: 3, e1: 3, e2: 3, e3: 2, confiance: 'Forte' },
+            { id: 'rn', acteur: 'RN', type: 'Parti', inst: null, g1: 2, g2: 3, g3: 2, p1: 2, p2: 1, p3: 1, e1: 0, e2: 3, e3: 1, confiance: 'Forte' },
+            { id: 'macronisme', acteur: 'Macronisme', type: 'Mouvement', inst: null, g1: 0, g2: 0, g3: 0, p1: 2, p2: 0, p3: 1, e1: 0, e2: 1, e3: 0, confiance: 'Moy.-Forte' },
+            { id: 'lfi', acteur: 'LFI', type: 'Parti', inst: null, g1: 1, g2: 0, g3: 0, p1: 2, p2: 0, p3: 1, e1: 1, e2: 1, e3: 0, confiance: 'Moyenne' },
+        ];
+
+        // --- MOTEUR ALGORITHMIQUE GRADIENT ---
+        const processData = (data) => {
+            return data.map(row => {
+                const current = { ...row };
+                const gMean = (current.g1 + current.g2 + current.g3) / 3;
+                const pMean = (current.p1 + current.p2 + current.p3) / 3;
+                const eMean = (current.e1 + current.e2 + current.e3) / 3;
+
+                let globalScore = 0;
+                let isHardFascist = false;
+
+                if (current.type === 'État' || current.type === 'Étalon') {
+                    const instScore = current.inst || 0;
+                    globalScore = 0.4 * instScore + 0.3 * gMean + 0.2 * pMean + 0.1 * eMean;
+                    isHardFascist = (gMean >= 2.5) && (pMean >= 2) && (current.p2 >= 2) && (instScore >= 2);
+                } else {
+                    globalScore = 0.5 * gMean + 0.3 * pMean + 0.2 * eMean;
+                    isHardFascist = (gMean >= 2.5) && (pMean >= 2) && (current.p2 >= 2);
+                }
+
+                let alertLevel = 0;
+                let qualification = "";
+
+                if (current.type === 'Étalon') {
+                    alertLevel = 5; qualification = "Totalitarisme Absolu";
+                } else if (isHardFascist) {
+                    alertLevel = 4; qualification = current.type === 'État' ? "Fascisme d'État" : "Fascisme Avéré";
+                } else if (globalScore >= 1.8) {
+                    alertLevel = 3; qualification = "Quasi-Fascisme (Critique)";
+                } else if (globalScore >= 1.0) {
+                    alertLevel = 2; qualification = "Dérive Illibérale";
+                } else if (globalScore >= 0.5) {
+                    alertLevel = 1; qualification = "Tendance Radicale";
+                } else {
+                    alertLevel = 0; qualification = "Démocratique";
+                }
+
+                return { ...current, global: globalScore, alertLevel, qualification };
+            }).sort((a, b) => b.global - a.global);
+        };
+
+        // --- COMPOSANTS VISUELS ---
+        const ConfianceBadge = ({ level }) => {
+            const styles = {
+                'Absolue': 'bg-slate-900 text-white border-slate-700 font-black',
+                'Forte': 'bg-slate-200 text-slate-800 border-slate-300 font-bold',
+                'Moy.-Forte': 'bg-slate-100 text-slate-600 border-slate-200',
+                'Moyenne': 'bg-white text-slate-500 border-slate-100',
+                'Modélisation': 'bg-purple-100 text-purple-800 border-purple-300 font-bold border-dashed'
+            };
+            return (
+                <span className={`text-[10px] uppercase tracking-wider px-2 py-0.5 rounded border ${styles[level] || styles['Moyenne']}`}>
+                    {level}
+                </span>
+            );
+        };
+
+        const HeatmapCell = ({ value, isFloat = false }) => {
+            if (value === null || value === undefined) {
+                return <td className="px-2 py-2 text-center text-xs font-medium text-slate-400 bg-slate-50 border-b border-slate-100">NA</td>;
+            }
+
+            let bgColor = "bg-slate-100"; let textColor = "text-slate-600";
+            if (!isFloat) {
+                if (value === 0) { bgColor = "bg-slate-100"; textColor = "text-slate-400 font-normal"; }
+                else if (value === 1) { bgColor = "bg-amber-100"; textColor = "text-amber-800"; }
+                else if (value === 2) { bgColor = "bg-orange-200"; textColor = "text-orange-900"; }
+                else if (value === 3) { bgColor = "bg-red-600"; textColor = "text-white"; }
+            } else {
+                if (value < 0.5) { bgColor = "bg-slate-100"; textColor = "text-slate-600"; }
+                else if (value < 1.0) { bgColor = "bg-amber-100"; textColor = "text-amber-800"; }
+                else if (value < 1.8) { bgColor = "bg-orange-200"; textColor = "text-orange-900"; }
+                else if (value < 2.5) { bgColor = "bg-red-500"; textColor = "text-white"; }
+                else { bgColor = "bg-red-900"; textColor = "text-white"; } 
+            }
+
+            return (
+                <td className={`px-2 py-2 text-center text-sm font-bold border-b border-slate-100 transition-colors ${bgColor} ${textColor}`}>
+                    {isFloat ? value.toFixed(3) : value}
+                </td>
+            );
+        };
+
+        const QualificationBadge = ({ level, text }) => {
+            const configs = {
+                5: { bg: 'bg-slate-900', text: 'text-red-500', border: 'border-red-900', icon: 'fa-fire' },
+                4: { bg: 'bg-red-100', text: 'text-red-800', border: 'border-red-300', icon: 'fa-triangle-exclamation' },
+                3: { bg: 'bg-orange-100', text: 'text-orange-800', border: 'border-orange-300', icon: 'fa-bolt' },
+                2: { bg: 'bg-amber-100', text: 'text-amber-800', border: 'border-amber-300', icon: 'fa-arrow-trend-up' },
+                1: { bg: 'bg-yellow-50', text: 'text-yellow-700', border: 'border-yellow-200', icon: 'fa-circle-exclamation' },
+                0: { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', icon: 'fa-shield-halved' },
+            };
+            const config = configs[level];
+            return (
+                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-bold shadow-sm ${config.bg} ${config.text} ${config.border} border whitespace-nowrap`}>
+                    <i className={`fa-solid ${config.icon}`}></i> {text}
+                </span>
+            );
+        };
+
+        // --- APPLICATION PRINCIPALE ---
+        function App() {
+            const [data, setData] = useState(initialRawData);
+            const [newActorName, setNewActorName] = useState("");
+            const [isEvaluating, setIsEvaluating] = useState(false);
+            const [evalError, setEvalError] = useState("");
+            const [analysisModal, setAnalysisModal] = useState({ isOpen: false, actor: null, content: "", isLoading: false, isGlobal: false });
+            
+            const [quotaInfo, setQuotaInfo] = useState(getLocalQuota());
+
+            const processedData = useMemo(() => processData(data), [data]);
+
+            const verifyQuotaBeforeAction = () => {
+                const currentQuota = getLocalQuota();
+                if (currentQuota.count >= currentQuota.max) {
+                    setEvalError(`Quota d'analyse atteint (${currentQuota.max}/${currentQuota.max}). L'inférence est limitée pour prévenir les abus de calcul.`);
+                    return false;
+                }
+                return true;
+            };
+
+            const handleGlobalSynthesis = async () => {
+                if (!verifyQuotaBeforeAction()) return;
+                
+                setAnalysisModal({ isOpen: true, actor: { acteur: "Analyse Macro-Politique" }, content: "", isLoading: true, isGlobal: true });
+                setEvalError("");
+                
+                const tableContext = processedData.map(d => `- ${d.acteur} (${d.type}): Score ${d.global.toFixed(2)} [${d.qualification}]`).join('\n');
+                const prompt = `Tu es un politologue expert en dynamique des régimes. Voici l'état actuel de la Matrice Thermodynamique des Fascismes et Illibéralismes :\n\n${tableContext}\n\nRédige une synthèse géopolitique clinique et froide (2 à 3 paragraphes) analysant ces données. Identifie les pôles totalitaires, les dérives illibérales structurelles et le contraste avec les démocraties. Ne sois pas moralisateur, sois structurel.`;
+
+                try {
+                    const result = await fetchWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`, {
+                        method: "POST", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+                    });
+                    
+                    if(result.error) throw new Error(result.error.message);
+                    
+                    const textResponse = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    setAnalysisModal(prev => ({ ...prev, content: textResponse, isLoading: false }));
+                    setQuotaInfo(incrementQuota());
+                } catch (err) {
+                    setAnalysisModal(prev => ({ ...prev, content: "Erreur d'inférence. Le moteur analytique est injoignable.", isLoading: false }));
+                }
+            };
+
+            const handleEvaluateActor = async (e) => {
+                e.preventDefault();
+                if (!verifyQuotaBeforeAction()) return;
+                if (!newActorName.trim()) return;
+                
+                setIsEvaluating(true); setEvalError("");
+
+                const prompt = `Tu es un expert en sciences politiques utilisant la grille d'analyse thermodynamique Griffin-Paxton-Eco.
+                Évalue l'acteur politique suivant : "${newActorName}".
+                Génère un JSON strict (SANS markdown) avec: type, inst (nombre), g1, g2, g3, p1, p2, p3, e1, e2, e3 (entiers 0-3) et justification (courte chaîne).`;
+
+                const payload = {
+                    contents: [{ parts: [{ text: prompt }] }],
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: {
+                            type: "OBJECT",
+                            properties: {
+                                type: { type: "STRING" }, inst: { type: "NUMBER" },
+                                g1: { type: "INTEGER" }, g2: { type: "INTEGER" }, g3: { type: "INTEGER" },
+                                p1: { type: "INTEGER" }, p2: { type: "INTEGER" }, p3: { type: "INTEGER" },
+                                e1: { type: "INTEGER" }, e2: { type: "INTEGER" }, e3: { type: "INTEGER" },
+                                justification: { type: "STRING" }
+                            },
+                            required: ["type", "inst", "g1", "g2", "g3", "p1", "p2", "p3", "e1", "e2", "e3", "justification"]
+                        }
+                    }
+                };
+
+                try {
+                    const result = await fetchWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`, {
+                        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+                    });
+                    
+                    if(result.error) throw new Error(result.error.message);
+
+                    let textResponse = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!textResponse) throw new Error("Réponse vide du moteur");
+                    
+                    textResponse = textResponse.replace(/```json/g, '').replace(/```/g, '').trim();
+                    const parsed = JSON.parse(textResponse);
+                    
+                    const newEntry = {
+                        id: `custom_${Date.now()}`, acteur: newActorName, type: parsed.type,
+                        inst: parsed.type === "État" ? parsed.inst : null,
+                        g1: parsed.g1, g2: parsed.g2, g3: parsed.g3, p1: parsed.p1, p2: parsed.p2, p3: parsed.p3, e1: parsed.e1, e2: parsed.e2, e3: parsed.e3,
+                        confiance: 'Modélisation', justificationIA: parsed.justification
+                    };
+                    setData([...data, newEntry]); 
+                    setNewActorName("");
+                    setQuotaInfo(incrementQuota());
+                } catch (err) {
+                    setEvalError("Erreur d'évaluation. Le moteur d'inférence est indisponible ou la clé système est manquante.");
+                } finally {
+                    setIsEvaluating(false);
+                }
+            };
+
+            const handleAnalyzeRow = async (actorRow) => {
+                if (!verifyQuotaBeforeAction()) return;
+
+                setAnalysisModal({ isOpen: true, actor: actorRow, content: "", isLoading: true, isGlobal: false });
+                setEvalError("");
+
+                const prompt = `Tu es un politologue froid et clinique. Voici le profil de "${actorRow.acteur}" sur la matrice GPE.
+                Scores: Inst:${actorRow.inst} | Griffin:G1=${actorRow.g1}, G2=${actorRow.g2}, G3=${actorRow.g3} | Paxton:P1=${actorRow.p1}, P2=${actorRow.p2}, P3=${actorRow.p3} | Eco:E1=${actorRow.e1}, E2=${actorRow.e2}, E3=${actorRow.e3}.
+                Score Global: ${actorRow.global.toFixed(2)}. Rédige un rapport clinique de 2 courts paragraphes en français justifiant ces scores.`;
+
+                try {
+                    const result = await fetchWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`, {
+                        method: "POST", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+                    });
+                    
+                    if(result.error) throw new Error(result.error.message);
+
+                    const textResponse = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    setAnalysisModal(prev => ({ ...prev, content: textResponse, isLoading: false }));
+                    setQuotaInfo(incrementQuota());
+                } catch (err) {
+                    setAnalysisModal(prev => ({ ...prev, content: "Erreur de génération. Inférence impossible.", isLoading: false }));
+                }
+            };
+
+            return (
+                <div className="min-h-screen p-4 md:p-8">
+                    <header className="max-w-[1500px] mx-auto mb-6">
+                        <div className="flex flex-col md:flex-row md:items-end justify-between border-b-2 border-slate-800 pb-4 gap-4">
+                            <div>
+                                <h1 className="text-3xl md:text-4xl font-black tracking-tight text-slate-900 mb-2 flex items-center gap-3">
+                                    Matrice Comparative des <span className="text-transparent bg-clip-text bg-gradient-to-r from-orange-500 to-red-600">Fascismes & Illibéralismes</span>
+                                </h1>
+                                <div className="flex items-center gap-4">
+                                    <h2 className="text-sm text-slate-600 font-medium flex items-center gap-2">
+                                        <i className="fa-solid fa-scale-balanced text-slate-400"></i>
+                                        Modèle Structurel Griffin-Paxton-Eco + Inférence Automatisée
+                                    </h2>
+                                    <span className={`text-[10px] font-bold px-2 py-1 rounded-full border ${quotaInfo.count >= quotaInfo.max ? 'bg-red-50 text-red-600 border-red-200' : 'bg-blue-50 text-blue-600 border-blue-200'}`}>
+                                        <i className="fa-solid fa-microchip mr-1"></i>
+                                        Quota d'analyse : {quotaInfo.count}/{quotaInfo.max}
+                                    </span>
+                                </div>
+                            </div>
+                            
+                            <div className="flex flex-col md:flex-row gap-3 w-full md:w-auto">
+                                <button onClick={handleGlobalSynthesis} disabled={quotaInfo.count >= quotaInfo.max} className="bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border border-slate-300 transition-colors shadow-sm">
+                                    <i className="fa-solid fa-globe text-blue-600"></i>
+                                    <span>Synthèse Globale</span>
+                                </button>
+                                <form onSubmit={handleEvaluateActor} className="bg-white p-2 pl-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-3 w-full">
+                                    <i className="fa-solid fa-magnifying-glass text-slate-400"></i>
+                                    <input 
+                                        type="text" 
+                                        placeholder="Saisissez un acteur politique..." 
+                                        value={newActorName}
+                                        onChange={(e) => setNewActorName(e.target.value)}
+                                        className="outline-none text-sm w-full md:w-64"
+                                        disabled={isEvaluating || quotaInfo.count >= quotaInfo.max}
+                                    />
+                                    <button type="submit" disabled={isEvaluating || !newActorName.trim() || quotaInfo.count >= quotaInfo.max} className="bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors">
+                                        {isEvaluating ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-server text-amber-400"></i>}
+                                        <span>Évaluer</span>
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                        {evalError && (
+                            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded relative mt-4 text-sm font-medium">
+                                <i className="fa-solid fa-triangle-exclamation mr-2"></i> {evalError}
+                            </div>
+                        )}
+                    </header>
+
+                    <main className="max-w-[1500px] mx-auto relative">
+                        {/* LÉGENDE */}
+                        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm mb-6 overflow-x-auto">
+                            <div className="flex gap-3 min-w-[700px]">
+                                <div className="flex flex-col flex-1 items-center text-center p-2 rounded bg-slate-900 border border-slate-800">
+                                    <span className="text-[10px] font-bold text-red-400 uppercase">Niveau 5</span>
+                                    <span className="text-xs font-black text-white">Totalitarisme</span>
+                                </div>
+                                <div className="flex flex-col flex-1 items-center text-center p-2 rounded bg-red-50 border border-red-200">
+                                    <span className="text-[10px] font-bold text-red-500 uppercase">Niveau 4</span>
+                                    <span className="text-xs font-black text-red-900">Fascisme Avéré</span>
+                                </div>
+                                <div className="flex flex-col flex-1 items-center text-center p-2 rounded bg-orange-50 border border-orange-200">
+                                    <span className="text-[10px] font-bold text-orange-500 uppercase">Niveau 3</span>
+                                    <span className="text-xs font-black text-orange-900">Quasi-Fascisme</span>
+                                </div>
+                                <div className="flex flex-col flex-1 items-center text-center p-2 rounded bg-amber-50 border border-amber-200">
+                                    <span className="text-[10px] font-bold text-amber-500 uppercase">Niveau 2</span>
+                                    <span className="text-xs font-black text-amber-900">Dérive Illibérale</span>
+                                </div>
+                                <div className="flex flex-col flex-1 items-center text-center p-2 rounded bg-yellow-50 border border-yellow-200">
+                                    <span className="text-[10px] font-bold text-yellow-500 uppercase">Niveau 1</span>
+                                    <span className="text-xs font-black text-yellow-900">Populisme Radical</span>
+                                </div>
+                                <div className="flex flex-col flex-1 items-center text-center p-2 rounded bg-emerald-50 border border-emerald-200">
+                                    <span className="text-[10px] font-bold text-emerald-500 uppercase">Niveau 0</span>
+                                    <span className="text-xs font-black text-emerald-900">Démocratique</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* TABLEAU */}
+                        <div className="bg-white rounded-xl shadow-lg border border-slate-200 overflow-x-auto mb-8 relative z-0">
+                            <table className="w-full text-left border-collapse min-w-[1200px]">
+                                <thead>
+                                    <tr className="bg-slate-900 text-white uppercase tracking-wider">
+                                        <th className="px-3 py-3 text-[10px] font-semibold align-bottom">Acteur / Mouvement</th>
+                                        <th className="px-2 py-3 text-[10px] font-semibold text-center align-bottom">Type</th>
+                                        <th className="px-2 py-3 text-[10px] font-semibold text-center border-r border-slate-700 align-bottom">Confiance</th>
+                                        <th className="px-2 py-2 text-center border-r border-slate-700 align-bottom">
+                                            <div className="text-[9px] font-black text-slate-400">Inst</div>
+                                            <div className="text-[10px] font-semibold mt-1">État de Droit</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-b-2 border-red-500 align-bottom">
+                                            <div className="text-[9px] font-black text-red-400">G1</div>
+                                            <div className="text-[10px] font-semibold mt-1">Palingenèse</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-b-2 border-red-500 align-bottom">
+                                            <div className="text-[9px] font-black text-red-400">G2</div>
+                                            <div className="text-[10px] font-semibold mt-1 leading-tight">Nation<br/>Organique</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-r border-slate-700 border-b-2 border-red-500 align-bottom">
+                                            <div className="text-[9px] font-black text-red-400">G3</div>
+                                            <div className="text-[10px] font-semibold mt-1 leading-tight">Droits<br/>Conditionnels</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-b-2 border-orange-500 align-bottom">
+                                            <div className="text-[9px] font-black text-orange-400">P1</div>
+                                            <div className="text-[10px] font-semibold mt-1">Mobilisation</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-b-2 border-orange-500 align-bottom">
+                                            <div className="text-[9px] font-black text-orange-400">P2</div>
+                                            <div className="text-[10px] font-semibold mt-1">Coercition</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-r border-slate-700 border-b-2 border-orange-500 align-bottom">
+                                            <div className="text-[9px] font-black text-orange-400">P3</div>
+                                            <div className="text-[10px] font-semibold mt-1">Capture</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-b-2 border-amber-500 align-bottom">
+                                            <div className="text-[9px] font-black text-amber-400">E1</div>
+                                            <div className="text-[10px] font-semibold mt-1 leading-tight">Anti-<br/>Intellect</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-b-2 border-amber-500 align-bottom">
+                                            <div className="text-[9px] font-black text-amber-400">E2</div>
+                                            <div className="text-[10px] font-semibold mt-1 leading-tight">Ennemi<br/>Total</div>
+                                        </th>
+                                        <th className="px-2 py-2 text-center border-r border-slate-700 border-b-2 border-amber-500 align-bottom">
+                                            <div className="text-[9px] font-black text-amber-400">E3</div>
+                                            <div className="text-[10px] font-semibold mt-1">Virilisme</div>
+                                        </th>
+                                        <th className="px-3 py-3 text-[10px] font-semibold text-center text-sm border-r border-slate-700 align-bottom">Score Global</th>
+                                        <th className="px-3 py-3 text-[10px] font-semibold pl-4 align-bottom">Qualification Gradient</th>
+                                        <th className="px-3 py-3 text-[10px] font-semibold text-center align-bottom">Analyse</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {processedData.map((row) => {
+                                        const isEtalon = row.type === 'Étalon';
+                                        const isIA = row.confiance === 'Modélisation';
+                                        return (
+                                            <tr key={row.id} className={`transition-colors duration-300 ${isEtalon ? 'bg-slate-800 border-b-2 border-slate-900' : (isIA ? 'bg-purple-50/30' : 'hover:bg-slate-50')}`}>
+                                                <td className={`px-3 py-2 font-semibold flex items-center gap-2 whitespace-nowrap ${isEtalon ? 'text-white' : 'text-slate-900'}`}>
+                                                    {row.acteur}
+                                                    {isIA && <i className="fa-solid fa-server text-purple-500" title="Évalué par modèle"></i>}
+                                                </td>
+                                                <td className={`px-2 py-2 text-center text-[10px] font-bold uppercase tracking-wider ${isEtalon ? 'text-slate-300' : 'text-slate-500'}`}>{row.type}</td>
+                                                <td className={`px-2 py-2 text-center border-r ${isEtalon ? 'border-slate-700' : 'border-slate-100'}`}>
+                                                    <ConfianceBadge level={row.confiance} />
+                                                </td>
+                                                <HeatmapCell value={row.inst} isFloat={true} />
+                                                <HeatmapCell value={row.g1} /><HeatmapCell value={row.g2} /><HeatmapCell value={row.g3} />
+                                                <HeatmapCell value={row.p1} /><HeatmapCell value={row.p2} /><HeatmapCell value={row.p3} />
+                                                <HeatmapCell value={row.e1} /><HeatmapCell value={row.e2} /><HeatmapCell value={row.e3} />
+                                                <td className={`px-3 py-2 text-center font-black border-l border-r ${isEtalon ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-100 bg-slate-50/50 text-slate-800'}`}>
+                                                    {row.global.toFixed(3)}
+                                                </td>
+                                                <td className={`px-3 py-2 border-l ${isEtalon ? 'border-slate-700' : 'border-slate-100'} whitespace-nowrap pl-4`}>
+                                                    <QualificationBadge level={row.alertLevel} text={row.qualification} />
+                                                </td>
+                                                <td className={`px-2 py-2 text-center ${isEtalon ? 'border-slate-700' : 'border-slate-100'}`}>
+                                                    <button onClick={() => handleAnalyzeRow(row)} className="p-1.5 rounded-md hover:bg-slate-200 text-slate-400 hover:text-slate-700 transition-colors mx-auto block group" title="Rapport Diagnostique">
+                                                        <i className="fa-solid fa-file-lines group-hover:scale-110 transition-transform"></i>
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* MODAL ANALYSE CLINIQUE */}
+                        {analysisModal.isOpen && (
+                            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setAnalysisModal({ isOpen: false, actor: null, content: "", isLoading: false })}>
+                                <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
+                                    <div className="bg-slate-900 p-4 flex items-center justify-between border-b border-slate-800">
+                                        <div className="flex items-center gap-3">
+                                            <div className="bg-blue-500/20 p-2 rounded-lg">
+                                                <i className="fa-solid fa-microchip text-blue-300"></i>
+                                            </div>
+                                            <div>
+                                                <h3 className="text-white font-bold">Rapport Clinique (GPE)</h3>
+                                                <p className="text-slate-400 text-xs font-mono">Cible : {analysisModal.actor?.acteur}</p>
+                                            </div>
+                                        </div>
+                                        <button onClick={() => setAnalysisModal({ isOpen: false, actor: null, content: "", isLoading: false })} className="text-slate-400 hover:text-white transition-colors">
+                                            <i className="fa-solid fa-xmark text-lg"></i>
+                                        </button>
+                                    </div>
+                                    <div className="p-6 bg-slate-50 min-h-[150px] max-h-[60vh] overflow-y-auto">
+                                        {analysisModal.isLoading ? (
+                                            <div className="flex flex-col items-center justify-center h-full space-y-3 py-8 text-slate-500">
+                                                <i className="fa-solid fa-spinner fa-spin text-3xl text-blue-600"></i>
+                                                <span className="text-sm font-medium animate-pulse">Génération de l'analyse structurelle...</span>
+                                            </div>
+                                        ) : (
+                                            <div className="prose prose-sm prose-slate max-w-none text-slate-700 leading-relaxed space-y-4">
+                                                {analysisModal.content.split('\n\n').map((paragraph, i) => (<p key={i}>{paragraph}</p>))}
+                                                {!analysisModal.isGlobal && analysisModal.actor?.justificationIA && (
+                                                    <div className="mt-4 p-3 bg-slate-100 border border-slate-200 rounded-lg text-xs italic text-slate-700">
+                                                        <strong>Justification de la cotation :</strong> {analysisModal.actor.justificationIA}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="bg-white p-4 border-t border-slate-100 text-xs text-slate-500 flex justify-between items-center">
+                                        <span>
+                                            {!analysisModal.isGlobal && analysisModal.actor?.global !== undefined ? (
+                                                <span>Score GPE: <strong className="text-slate-800">{analysisModal.actor.global.toFixed(2)}</strong></span>
+                                            ) : (
+                                                <span>Vue Macro-Systémique</span>
+                                            )}
+                                        </span>
+                                        <span>Moteur d'inférence structurelle</span>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
